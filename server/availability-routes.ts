@@ -20,6 +20,7 @@ import {
 import { listPublicCalendarBlocks } from "./calendar-blocks-storage";
 import { getSetting, KEY } from "./app-settings";
 import { getCachedEventsForFeeds } from "./ics";
+import { withLiveAdhoc } from "./buoy-events-calendar";
 import { sharedFeedSpec, busyOnly } from "./shared-calendar";
 import { storage } from "./storage";
 import path from "node:path";
@@ -106,7 +107,7 @@ async function servePublicIcs(_req: Request, res: Response): Promise<void> {
 
   let calEvents: import("./ics").CalEvent[] = [];
   try {
-    calEvents = busyOnly(await getCachedEventsForFeeds(allFeeds));
+    calEvents = busyOnly(withLiveAdhoc(await getCachedEventsForFeeds(allFeeds)));
   } catch {}
 
   const blocks = listPublicCalendarBlocks();

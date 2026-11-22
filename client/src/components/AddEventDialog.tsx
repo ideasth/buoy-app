@@ -4,9 +4,13 @@
 //   1. Pickers — category dropdown, title, all-day toggle, start/end Melbourne
 //                wall-clock, location, notes.
 //   2. Paste  — free-text natural language ("Coffee with Sam next Thurs 3pm at
-//                Higher Ground"). Sent to POST /api/events/parse which uses
-//                the baked Perplexity Sonar key. Result populates the picker
+//                Higher Ground"). Sent to POST /api/events/parse, which uses
+//                Buoy's local AI on the VPS first and Perplexity Sonar only if
+//                that is unavailable (Stage 39). Result populates the picker
 //                fields for the user to confirm before saving.
+//
+// Stage 39: calendars are Work / Personal / Social; events can repeat
+// (presets plus a custom rule). Edits and deletes apply to the whole series.
 //
 // Modes share the same underlying form state. Saving POSTs /api/events with
 // the four required fields; server enforces validation and category enum.
@@ -35,13 +39,37 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Loader2, Sparkles } from "lucide-react";
+import {
+  buildRrule,
+  describeRrule,
+  defaultRepeatSpec,
+  specFromRrule,
+  dayCodeOf,
+  weekdayOrdinal,
+  type RepeatSpec,
+  type RepeatPreset,
+} from "@shared/recurrence";
 
-type Category = "oliver_work" | "oliver_personal" | "family";
+type Category = "oliver_work" | "oliver_personal" | "social";
 
 const CATEGORY_LABEL: Record<Category, string> = {
-  oliver_work: "Oliver — Work",
-  oliver_personal: "Oliver — Personal",
-  family: "Family",
+  oliver_work: "Work",
+  oliver_personal: "Personal",
+  social: "Social",
+};
+
+const WEEKDAY_BUTTONS: Array<{ code: string; label: string }> = [
+  { code: "MO", label: "M" },
+  { code: "TU", label: "T" },
+  { code: "WE", label: "W" },
+  { code: "TH", label: "T" },
+  { code: "FR", label: "F" },
+  { code: "SA", label: "S" },
+  { code: "SU", label: "S" },
+];
+const ORDINAL_WORD = ["", "first", "second", "third", "fourth", "fourth"];
+const DAY_WORD: Record<string, string> = {
+  MO: "Monday", TU: "Tuesday", WE: "Wednesday", TH: "Thursday", FR: "Friday", SA: "Saturday", SU: "Sunday",
 };
 
 // Convert a Melbourne wall-clock "YYYY-MM-DDTHH:mm" string to a UTC ISO. The
@@ -115,6 +143,7 @@ export interface AddEventDialogProps {
     all_day: boolean;
     location: string;
     notes: string;
+    rrule?: string | null;
   } | null;
 }
 
@@ -136,6 +165,8 @@ export function AddEventDialog({
   const [endLocal, setEndLocal] = useState(addOneHour(defaultStartLocal()));
   const [location, setLocation] = useState("");
   const [notes, setNotes] = useState("");
+  const [repeat, setRepeat] = useState<RepeatSpec>(defaultRepeatSpec());
+  const [parseEngine, setParseEngine] = useState<"local" | "sonar" | null>(null);
 
   const [pasteText, setPasteText] = useState("");
   const [parsing, setParsing] = useState(false);
@@ -154,6 +185,7 @@ export function AddEventDialog({
       setEndLocal(utcIsoToMelbourneLocalInput(initial.end_utc, initial.all_day));
       setLocation(initial.location);
       setNotes(initial.notes);
+      setRepeat(specFromRrule(initial.rrule ?? null));
       setMode("pickers");
     } else {
       setCategory("oliver_work");
@@ -164,8 +196,10 @@ export function AddEventDialog({
       setEndLocal(addOneHour(s));
       setLocation("");
       setNotes("");
+      setRepeat(defaultRepeatSpec());
       setMode("pickers");
     }
+    setParseEngine(null);
     setPasteText("");
     setParseWarnings([]);
     setParsing(false);
@@ -206,6 +240,11 @@ export function AddEventDialog({
       setEndLocal(utcIsoToMelbourneLocalInput(data.end_utc, !!data.all_day));
       setLocation(data.location || "");
       setNotes(data.notes || "");
+      if (data.category === "oliver_work" || data.category === "oliver_personal" || data.category === "social") {
+        setCategory(data.category);
+      }
+      setRepeat(specFromRrule(data.rrule ?? null));
+      setParseEngine(data.engine === "local" || data.engine === "sonar" ? data.engine : null);
       setParseWarnings(Array.isArray(data.warnings) ? data.warnings : []);
       setMode("pickers");
       if (data.confidence === "low") {
@@ -234,8 +273,11 @@ export function AddEventDialog({
       toast({ title: "Start and end required", variant: "destructive" });
       return;
     }
+    const startYmd = startLocal.slice(0, 10);
+    const rrule = buildRrule(repeat, startYmd);
     const body = {
       category,
+      rrule,
       title: title.trim(),
       start_utc: melbourneLocalToUtc(startLocal, allDay),
       end_utc: melbourneLocalToUtc(
@@ -262,7 +304,7 @@ export function AddEventDialog({
       }
       toast({
         title: isEdit ? "Event updated" : "Event added",
-        description: `${CATEGORY_LABEL[category]} — ${title.trim()}`,
+        description: `${CATEGORY_LABEL[category]} — ${title.trim()}${rrule ? ` (${describeRrule(rrule, startYmd)})` : ""}`,
       });
       qc.invalidateQueries({ queryKey: ["/api/planner/events"] });
       qc.invalidateQueries({ queryKey: ["/api/today-events"] });
@@ -334,8 +376,9 @@ export function AddEventDialog({
                 className="mt-1"
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Parsed with Perplexity Sonar. You'll confirm the fields before
-                saving.
+                Read by Buoy's own AI on the server (Perplexity Sonar only if
+                that is unavailable). On iPhone, tap the keyboard microphone to
+                speak instead of typing. You'll confirm the fields before saving.
               </p>
             </div>
             <div className="flex justify-end">
@@ -347,7 +390,7 @@ export function AddEventDialog({
                 {parsing ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-                    Parsing…
+                    Parsing… (up to a minute)
                   </>
                 ) : (
                   <>
@@ -360,6 +403,13 @@ export function AddEventDialog({
           </div>
         ) : (
           <div className="space-y-3">
+            {parseEngine && (
+              <p className="text-xs text-muted-foreground" data-testid="text-parse-engine">
+                {parseEngine === "local"
+                  ? "Read by Buoy's local AI. Please check the details."
+                  : "Read by Perplexity Sonar (Buoy's local AI was unavailable). Please check the details."}
+              </p>
+            )}
             {parseWarnings.length > 0 && (
               <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
                 <div className="font-medium mb-1">Assumptions made:</div>
@@ -381,9 +431,9 @@ export function AddEventDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="oliver_work">Oliver — Work</SelectItem>
-                  <SelectItem value="oliver_personal">Oliver — Personal</SelectItem>
-                  <SelectItem value="family">Family</SelectItem>
+                  <SelectItem value="oliver_work">Work</SelectItem>
+                  <SelectItem value="oliver_personal">Personal</SelectItem>
+                  <SelectItem value="social">Social</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -447,6 +497,13 @@ export function AddEventDialog({
               </div>
             </div>
 
+            <RepeatEditor
+              spec={repeat}
+              onChange={setRepeat}
+              startYmd={startLocal.slice(0, 10)}
+              isEdit={isEdit}
+            />
+
             <div>
               <Label htmlFor="location">Location</Label>
               <Input
@@ -501,5 +558,180 @@ export function AddEventDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Stage 39 — repeat editor (presets + custom).
+// ---------------------------------------------------------------------------
+
+function RepeatEditor({
+  spec,
+  onChange,
+  startYmd,
+  isEdit,
+}: {
+  spec: RepeatSpec;
+  onChange: (s: RepeatSpec) => void;
+  startYmd: string;
+  isEdit: boolean;
+}) {
+  const set = (patch: Partial<RepeatSpec>) => onChange({ ...spec, ...patch });
+  const validStart = /^\d{4}-\d{2}-\d{2}$/.test(startYmd);
+  const rule = validStart ? buildRrule(spec, startYmd) : null;
+  const startCode = validStart ? dayCodeOf(startYmd) : "MO";
+  const ord = validStart ? weekdayOrdinal(startYmd) : { n: 1, isLast: false };
+
+  return (
+    <div className="space-y-2" data-testid="repeat-editor">
+      <div>
+        <Label htmlFor="repeat">Repeat</Label>
+        <Select
+          value={spec.preset}
+          onValueChange={(v) => {
+            const preset = v as RepeatPreset;
+            if (preset === "custom" && spec.preset !== "custom") {
+              set({ preset, freq: "WEEKLY", interval: 1, byDay: validStart ? [startCode] : [] });
+            } else {
+              set({ preset });
+            }
+          }}
+        >
+          <SelectTrigger id="repeat" data-testid="select-repeat">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">Does not repeat</SelectItem>
+            <SelectItem value="daily">Every day</SelectItem>
+            <SelectItem value="weekly">Every week</SelectItem>
+            <SelectItem value="fortnightly">Every fortnight</SelectItem>
+            <SelectItem value="monthly">Every month</SelectItem>
+            <SelectItem value="yearly">Every year</SelectItem>
+            <SelectItem value="custom">Custom…</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {spec.preset === "custom" && (
+        <div className="rounded-md border p-2 space-y-2" data-testid="repeat-custom">
+          <div className="flex items-center gap-2">
+            <span className="text-sm">Every</span>
+            <Input
+              type="number"
+              min={1}
+              max={99}
+              value={spec.interval}
+              onChange={(e) => set({ interval: Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)) })}
+              className="w-16"
+              aria-label="Repeat interval"
+              data-testid="input-repeat-interval"
+            />
+            <Select value={spec.freq} onValueChange={(v) => set({ freq: v as RepeatSpec["freq"] })}>
+              <SelectTrigger className="w-32" data-testid="select-repeat-freq">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="DAILY">{spec.interval === 1 ? "day" : "days"}</SelectItem>
+                <SelectItem value="WEEKLY">{spec.interval === 1 ? "week" : "weeks"}</SelectItem>
+                <SelectItem value="MONTHLY">{spec.interval === 1 ? "month" : "months"}</SelectItem>
+                <SelectItem value="YEARLY">{spec.interval === 1 ? "year" : "years"}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {spec.freq === "WEEKLY" && (
+            <div className="flex gap-1" role="group" aria-label="Repeat on">
+              {WEEKDAY_BUTTONS.map((d) => {
+                const on = spec.byDay.includes(d.code);
+                return (
+                  <button
+                    key={d.code}
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={DAY_WORD[d.code]}
+                    onClick={() =>
+                      set({ byDay: on ? spec.byDay.filter((c) => c !== d.code) : [...spec.byDay, d.code] })
+                    }
+                    className={
+                      "h-8 w-8 rounded-full text-xs border " +
+                      (on ? "bg-primary text-primary-foreground border-primary" : "bg-background text-foreground")
+                    }
+                    data-testid={`button-repeat-day-${d.code}`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {spec.freq === "MONTHLY" && (
+            <Select value={spec.monthlyMode} onValueChange={(v) => set({ monthlyMode: v as RepeatSpec["monthlyMode"] })}>
+              <SelectTrigger data-testid="select-repeat-monthly">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="day">On day {validStart ? +startYmd.slice(8, 10) : "—"}</SelectItem>
+                {ord.n <= 4 && (
+                  <SelectItem value="nth">On the {ORDINAL_WORD[ord.n]} {DAY_WORD[startCode]}</SelectItem>
+                )}
+                {ord.isLast && (
+                  <SelectItem value="last">On the last {DAY_WORD[startCode]}</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+
+      {spec.preset !== "none" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">Ends</span>
+          <Select value={spec.ends} onValueChange={(v) => set({ ends: v as RepeatSpec["ends"] })}>
+            <SelectTrigger className="w-32" data-testid="select-repeat-ends">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="never">Never</SelectItem>
+              <SelectItem value="until">On date</SelectItem>
+              <SelectItem value="count">After</SelectItem>
+            </SelectContent>
+          </Select>
+          {spec.ends === "until" && (
+            <Input
+              type="date"
+              value={spec.until}
+              min={validStart ? startYmd : undefined}
+              onChange={(e) => set({ until: e.target.value })}
+              className="w-40"
+              aria-label="Repeat until"
+              data-testid="input-repeat-until"
+            />
+          )}
+          {spec.ends === "count" && (
+            <>
+              <Input
+                type="number"
+                min={1}
+                max={999}
+                value={spec.count}
+                onChange={(e) => set({ count: Math.max(1, Math.min(999, parseInt(e.target.value, 10) || 1)) })}
+                className="w-20"
+                aria-label="Number of times"
+                data-testid="input-repeat-count"
+              />
+              <span className="text-sm">times</span>
+            </>
+          )}
+        </div>
+      )}
+
+      {rule && (
+        <p className="text-xs text-muted-foreground" data-testid="text-repeat-summary">
+          {describeRrule(rule, startYmd)}
+          {isEdit ? ". Changes apply to every event in the series." : "."}
+        </p>
+      )}
+    </div>
   );
 }

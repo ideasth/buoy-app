@@ -4,6 +4,29 @@
 
 Living document. Append new entries at the top. Each entry: date (AEST), thread summary, status, follow-ups.
 
+## 2026-11-23 (AEDT) — Stage 39: Buoy event calendars (Work / Personal / Social), repeats, local parsing
+
+**Status: pushed to main, NOT yet deployed** (sandbox has no SSH; Oliver runs deploy.sh).
+
+- Categories now `oliver_work`, `oliver_personal`, `social`. `family` retired: `migrateStage39`
+  rebuilds `buoy_events` (adds `rrule`), moves family rows to oliver_personal. Idempotent.
+- Repeating events: `shared/recurrence.ts` (FREQ D/W/M/Y, INTERVAL, weekly BYDAY, one monthly
+  ordinal BYDAY 1-4/-1, UNTIL or COUNT). Add Event dialog has presets plus a custom editor.
+  Deleting a recurring event removes the whole series.
+- Private feeds: `GET /cal/events/{work,personal,social}.ics?t=<token>` (token in settings key
+  `buoy_events_feed_token`; create/rotate in Settings > Calendars). Window 90 days back to 24 months
+  ahead, REFRESH-INTERVAL PT1H, Melbourne VTIMEZONE, RRULE emitted natively.
+- Legacy `/api/adhoc-events/*.ics` now return empty calendars, so the weekly rebuild (7a234c93)
+  stops bundling ad-hoc copies into Oliver-Work/Oliver-Personal. Planner, private.ics and
+  availability use `withLiveAdhoc` (drop roster adhoc copies, add live DB events).
+- `/api/events/parse`: local Ollama first (ontime_config url/model, default qwen2.5:7b), Sonar
+  fallback with a warning. Response adds `category`, `rrule`, `engine`.
+- Tests: `test/stage39-buoy-events.test.ts` (21). Full suite 815/816; the 1 failure
+  (find-time-page, missing generated master-template.json) is pre-existing in a clean checkout.
+
+Follow-ups: deploy; create links and subscribe on iPhone; after the next Sunday rebuild confirm
+no duplicate ad-hoc events in the old bundle calendars; cheap-tick 44be2fdb stays paused.
+
 ## 2026-11-08 (AEDT) — Stage 25: On Time (leave-by cues, phone/watch alerts, email triage)
 
 **Status: deployed to VPS 2026-11-07 15:07 AEDT, commit `8996438` (bundle md5 fcfcff75). Alerts and email OFF.**

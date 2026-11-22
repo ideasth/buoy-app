@@ -19,7 +19,12 @@ export interface CalEvent {
   // Only present for adhoc events — the buoy_events.id, enabling edit/delete.
   adhocId?: number;
   // Only present for adhoc events — which category was chosen at creation.
-  adhocCategory?: "oliver_work" | "oliver_personal" | "family";
+  adhocCategory?: "oliver_work" | "oliver_personal" | "social";
+  // Stage 39 — the series rule for a repeating adhoc event (edit dialog).
+  adhocRrule?: string;
+  // Stage 39 — first occurrence of the series (editing a repeat edits the series).
+  adhocSeriesStart?: string;
+  adhocSeriesEnd?: string;
   // Stage 28 — shared D&O calendar: whose event it is, and whether it is
   // information only (never busy, never gets leave-by cues).
   owner?: "oliver" | "both" | "daisy" | "unprefixed";
@@ -104,7 +109,7 @@ function zoneOffsetMinutes(utcMs: number, timeZone: string): number {
 
 // Convert a wall-clock time in `timeZone` to the true UTC instant. Iterates
 // twice to settle correctly across DST cutovers.
-function zonedWallClockToUtc(
+export function zonedWallClockToUtc(
   timeZone: string, y: number, m: number, d: number, hh: number, mm: number, ss: number,
 ): Date {
   let guess = Date.UTC(y, m - 1, d, hh, mm, ss);
@@ -459,7 +464,11 @@ function expandOne(e: CalEvent, fromMs: number, toMs: number, overridden?: Set<n
   const freq = rule.FREQ;
   const supportedKeys = new Set(["FREQ", "INTERVAL", "COUNT", "UNTIL", "WKST", "BYDAY"]);
   const unsupported = Object.keys(rule).some((k) => !supportedKeys.has(k)) ||
-    (rule.BYDAY && (freq !== "WEEKLY" || /[0-9+-]/.test(rule.BYDAY))) ||
+    (rule.BYDAY && !(
+      (freq === "WEEKLY" && !/[0-9+-]/.test(rule.BYDAY)) ||
+      // Stage 39 — one ordinal weekday per month ("2TU", "-1FR").
+      (freq === "MONTHLY" && /^(-1|[1-4])(MO|TU|WE|TH|FR|SA|SU)$/.test(rule.BYDAY))
+    )) ||
     !["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(freq);
   if (unsupported) return [e];
 
@@ -534,6 +543,20 @@ function expandOne(e: CalEvent, fromMs: number, toMs: number, overridden?: Set<n
       const t = new Date(Date.UTC(base.y, base.m - 1 + k * interval, 1));
       const y = t.getUTCFullYear(), m = t.getUTCMonth() + 1;
       const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      if (rule.BYDAY) {
+        const mm = rule.BYDAY.match(/^(-1|[1-4])([A-Z]{2})$/)!;
+        const want = DAY_CODES.indexOf(mm[2]);
+        let day: number;
+        if (mm[1] === "-1") {
+          const lastDow = new Date(Date.UTC(y, m - 1, dim)).getUTCDay();
+          day = dim - ((lastDow - want + 7) % 7);
+        } else {
+          const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+          day = 1 + ((want - firstDow + 7) % 7) + (Number(mm[1]) - 1) * 7;
+        }
+        if (!push(y, m, day)) break;
+        continue;
+      }
       if (base.d > dim) continue;
       if (!push(y, m, base.d)) break;
     } else {

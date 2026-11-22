@@ -94,7 +94,7 @@ describe("Stage 28 shared calendar — recurrence expansion", () => {
       "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:odd",
       "DTSTART;TZID=Australia/Melbourne:20261101T090000",
       "DTEND;TZID=Australia/Melbourne:20261101T100000",
-      "RRULE:FREQ=MONTHLY;BYDAY=1SU", "SUMMARY:O: Odd", "END:VEVENT", "END:VCALENDAR",
+      "RRULE:FREQ=MONTHLY;BYDAY=1SU;BYSETPOS=1", "SUMMARY:O: Odd", "END:VEVENT", "END:VCALENDAR",
     ].join("\r\n"));
     expect(expandRecurringEvents(odd, FROM, TO)).toHaveLength(1);
   });

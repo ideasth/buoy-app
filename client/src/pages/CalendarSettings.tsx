@@ -2,6 +2,7 @@
 // Served on apex (buoy.thinhalo.com) only. Two cards (family card retired 9 Nov 2026):
 //   1. Public availability calendar (oliver-availability.thinhalo.com)
 //   2. Private calendar subscription (apex /cal/private.ics)
+//   3. Buoy event calendars for iPhone (Stage 39: /cal/events/<work|personal|social>.ics)
 // Plus a link to /settings/calendars/blocks.
 
 import { useState, useEffect } from "react";
@@ -345,6 +346,92 @@ export default function CalendarSettings() {
           Save private calendar settings
         </button>
       </section>
+
+      <BuoyEventFeedsCard />
     </div>
+  );
+}
+
+// Stage 39 — private links for the Work / Personal / Social calendars, for
+// subscribing on iPhone (Settings > Calendar > Accounts > Add Subscribed
+// Calendar). One token covers all three; a new token breaks the old links.
+interface EventsFeedResponse {
+  tokenSet: boolean;
+  links?: { work: string; personal: string; social: string };
+}
+
+function BuoyEventFeedsCard() {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { data } = useQuery<EventsFeedResponse>({ queryKey: ["/api/calendar/events-feed"] });
+  const rotate = useMutation({
+    mutationFn: async () => {
+      const r = await apiRequest("POST", "/api/calendar/events-feed/token", {});
+      return (await r.json()) as EventsFeedResponse;
+    },
+    onSuccess: (d) => {
+      qc.setQueryData(["/api/calendar/events-feed"], d);
+      toast({ title: "Calendar links ready", description: "Copy each link into iPhone Settings." });
+    },
+  });
+  const rows: Array<{ key: "work" | "personal" | "social"; label: string }> = [
+    { key: "work", label: "Buoy Work" },
+    { key: "personal", label: "Buoy Personal" },
+    { key: "social", label: "Buoy Social" },
+  ];
+  return (
+    <section className="border rounded-lg p-5 space-y-4" data-testid="card-buoy-event-feeds">
+      <h2 className="font-semibold">Buoy event calendars (iPhone)</h2>
+      <p className="text-sm text-muted-foreground">
+        Events you add in Buoy, as three private calendars. On iPhone go to
+        Settings, Calendar, Accounts, Add Account, Other, Add Subscribed
+        Calendar, and paste one link at a time. Your iPhone checks them about
+        once an hour. Keep these links private.
+      </p>
+      {data?.tokenSet && data.links ? (
+        <div className="space-y-3">
+          {rows.map((r) => (
+            <div key={r.key}>
+              <div className="text-sm text-muted-foreground mb-1">{r.label}</div>
+              <div className="flex gap-2">
+                <code className="text-xs bg-muted px-2 py-1 rounded flex-1 truncate" data-testid={`text-feed-${r.key}`}>
+                  {data.links![r.key]}
+                </code>
+                <button
+                  onClick={() => {
+                    copyToClipboard(data.links![r.key]);
+                    toast({ title: `${r.label} link copied` });
+                  }}
+                  className="text-xs px-3 py-1 border rounded shrink-0"
+                  data-testid={`button-copy-feed-${r.key}`}
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+          ))}
+          <button
+            onClick={() => {
+              if (confirm("Make new links? The old links will stop working and you will need to re-subscribe on your iPhone.")) {
+                rotate.mutate();
+              }
+            }}
+            className="text-sm px-3 py-1 border rounded"
+            data-testid="button-rotate-event-feeds"
+          >
+            Make new links
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={() => rotate.mutate()}
+          disabled={rotate.isPending}
+          className="px-4 py-1 text-sm bg-primary text-primary-foreground rounded"
+          data-testid="button-create-event-feeds"
+        >
+          Create calendar links
+        </button>
+      )}
+    </section>
   );
 }

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { elginEvents, fitElginBlocks, synthElginSessions, elginStatus, storeElginIcs, validateElginIcs, rotateElginToken, checkElginToken, ELGIN_KEY } from "./elgin-feed";
 import type { Express, Request, Response, NextFunction } from "express";
 import type { Server } from "node:http";
@@ -14,7 +15,7 @@ import {
 import { upsertDailyCheckIn } from "./storage";
 import { getCachedEvents, getCachedEventsForFeeds, eventsForDate } from "./ics";
 import { sharedFeedSpec, normaliseFeedUrl, busyOnly } from "./shared-calendar";
-import { listBuoyEvents as _listBuoyEventsForMerge } from "./buoy-events-storage";
+import { withLiveAdhoc } from "./buoy-events-calendar";
 import { computeAvailableHoursThisWeek, computeAvailableHoursToday } from "./available-hours";
 import { resolveTravel } from "./travel";
 import { registerOnTimeRoutes } from "./ontime/routes";
@@ -542,33 +543,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     } catch (e) {
       console.warn("[planner] failed to merge Elgin House feed");
     }
-    // Merge SQLite adhoc events so newly-added items appear immediately, before
-    // the next full ICS rebuild lands them in the master feed.
-    // De-dupe: skip any adhoc row whose UID already exists in the ICS feed
-    // (that means the rebuild has already materialised it).
-    try {
-      const existingUids = new Set(feedEvents.map((e) => e.uid));
-      const adhocRows = _listBuoyEventsForMerge({}) as any[];
-      for (const row of adhocRows) {
-        const uid = `buoy-adhoc-${row.category.replace(/_/g, "-")}-${row.id}@buoy`;
-        if (existingUids.has(uid)) continue;
-        feedEvents.push({
-          uid,
-          summary: row.title,
-          start: row.start_utc,
-          end: row.end_utc,
-          allDay: !!row.all_day,
-          description: row.notes || undefined,
-          location: row.location || undefined,
-          source: "adhoc",
-          adhocId: row.id,
-          adhocCategory: row.category,
-        });
-      }
-    } catch (e) {
-      console.warn("[planner] failed to merge adhoc events:", (e as Error).message);
-    }
-    return feedEvents;
+    // Stage 39 — Buoy adhoc events come straight from SQLite (repeats
+    // expanded); any stale copies in the master roster ICS are dropped.
+    return withLiveAdhoc(feedEvents);
   }
 
   // ---- Stage 26a: project change feed ----
@@ -2482,7 +2459,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       getCalendarDirtySince,
       clearCalendarDirty,
     } = await import("./buoy-events-storage");
-    const { emitAdhocCategoryIcs } = await import("./buoy-events-ics");
+    const { emitAdhocCategoryIcs, emitEmptyAdhocIcs } = await import("./buoy-events-ics");
 
     app.get("/api/events", (req: Request, res: Response) => {
       if (!requireUserOrOrchestrator(req, res)) return;
@@ -2541,26 +2518,74 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       res.status(204).send();
     });
 
-    // Per-category ICS endpoints consumed by build_calendars.py. Sync-secret
-    // gated (requireUserOrOrchestrator) so the calendar cron's HTTPS fetch
-    // succeeds while public exposure is blocked.
-    function serveCategoryIcs(cat: "oliver_work" | "oliver_personal" | "family") {
+    // Legacy per-category ICS endpoints consumed by build_calendars.py.
+    // Stage 39: Buoy events now go to the phone via the private /cal/events/
+    // feeds and into the planner server-side, so these return an empty
+    // calendar (kept so the weekly rebuild doesn't error, and so the roster
+    // bundles stop carrying duplicate copies).
+    function serveLegacyAdhocIcs(name: string) {
       return (req: Request, res: Response) => {
         if (!requireUserOrOrchestrator(req, res)) return;
-        const now = Date.now();
-        const fromUtc = new Date(now - 30 * 86400000).toISOString();
-        const toUtc = new Date(now + 18 * 30 * 86400000).toISOString();
-        const events = listBuoyEvents({ category: cat, fromUtc, toUtc });
-        const ics = emitAdhocCategoryIcs(cat, events);
         res.setHeader("Content-Type", "text/calendar; charset=utf-8");
-        res.setHeader("Content-Disposition", `inline; filename="adhoc-${cat.replace("_","-")}.ics"`);
         res.setHeader("Cache-Control", "private, max-age=60");
-        res.send(ics);
+        res.send(emitEmptyAdhocIcs(name));
       };
     }
-    app.get("/api/adhoc-events/oliver-work.ics", serveCategoryIcs("oliver_work"));
-    app.get("/api/adhoc-events/oliver-personal.ics", serveCategoryIcs("oliver_personal"));
-    app.get("/api/adhoc-events/family.ics", serveCategoryIcs("family"));
+    app.get("/api/adhoc-events/oliver-work.ics", serveLegacyAdhocIcs("Buoy Adhoc — Oliver Work"));
+    app.get("/api/adhoc-events/oliver-personal.ics", serveLegacyAdhocIcs("Buoy Adhoc — Oliver Personal"));
+    app.get("/api/adhoc-events/family.ics", serveLegacyAdhocIcs("Buoy Adhoc — Family"));
+
+    // Stage 39 — private phone feeds: /cal/events/<work|personal|social>.ics?t=<token>.
+    // One token covers all three; wrong/missing token -> 404. /cal/ is
+    // allowlisted in server/auth.ts (subscription apps can't send cookies).
+    const EVENTS_FEED_TOKEN_KEY = "buoy_events_feed_token";
+    const SLUG_TO_CATEGORY: Record<string, "oliver_work" | "oliver_personal" | "social"> = {
+      work: "oliver_work",
+      personal: "oliver_personal",
+      social: "social",
+    };
+    function eventsFeedLinks(token: string) {
+      const base = "https://buoy.thinhalo.com/cal/events";
+      return {
+        work: `${base}/work.ics?t=${token}`,
+        personal: `${base}/personal.ics?t=${token}`,
+        social: `${base}/social.ics?t=${token}`,
+      };
+    }
+    function checkEventsFeedToken(provided: unknown): boolean {
+      const want = getSetting(EVENTS_FEED_TOKEN_KEY) ?? "";
+      if (!want || typeof provided !== "string" || !provided) return false;
+      const a = Buffer.from(provided);
+      const b = Buffer.from(want);
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+    app.get("/cal/events/:slug.ics", (req: Request, res: Response) => {
+      const cat = SLUG_TO_CATEGORY[String(req.params.slug)];
+      if (!cat || !checkEventsFeedToken(req.query.t)) return void res.status(404).send("Not Found");
+      const now = Date.now();
+      const events = listBuoyEvents({
+        category: cat,
+        fromUtc: new Date(now - 90 * 86400000).toISOString(),
+        toUtc: new Date(now + 24 * 30 * 86400000).toISOString(),
+      });
+      res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+      res.setHeader("Content-Disposition", `inline; filename="buoy-${req.params.slug}.ics"`);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Robots-Tag", "noindex");
+      res.send(emitAdhocCategoryIcs(cat, events));
+    });
+    app.get("/api/calendar/events-feed", (req: Request, res: Response) => {
+      if (!requireUserOrOrchestrator(req, res)) return;
+      const token = getSetting(EVENTS_FEED_TOKEN_KEY) ?? "";
+      res.json(token ? { tokenSet: true, links: eventsFeedLinks(token) } : { tokenSet: false });
+    });
+    // Creating a new token invalidates the old links (re-subscribe needed).
+    app.post("/api/calendar/events-feed/token", (req: Request, res: Response) => {
+      if (!requireUserOrOrchestrator(req, res)) return;
+      const token = crypto.randomBytes(24).toString("base64url");
+      setSetting(EVENTS_FEED_TOKEN_KEY, token);
+      res.json({ tokenSet: true, links: eventsFeedLinks(token) });
+    });
 
     // Dirty-flag surface for the hourly cheap-tick cron (Phase 3).
     app.get("/api/calendar/dirty", (req: Request, res: Response) => {
@@ -2589,7 +2614,17 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       }
       const referenceDate = String(req.body?.referenceDate ?? new Date().toISOString());
       try {
-        const parsed = await parseFreeTextEvent(text, referenceDate);
+        // Stage 39 — local Ollama first (same URL/model as email triage).
+        let ollamaUrl = "http://127.0.0.1:11434";
+        let ollamaModel = "qwen2.5:7b";
+        try {
+          const { DEFAULT_CONFIG, mergeConfig } = await import("./ontime/config");
+          const row = (rawSqlite as any).prepare(`SELECT json FROM ontime_config WHERE id = 1`).get() as { json: string } | undefined;
+          const cfg = row ? mergeConfig(DEFAULT_CONFIG, JSON.parse(row.json)) : DEFAULT_CONFIG;
+          ollamaUrl = cfg.ollamaUrl || ollamaUrl;
+          ollamaModel = cfg.ollamaModel || ollamaModel;
+        } catch { /* table missing on a fresh DB — use defaults */ }
+        const parsed = await parseFreeTextEvent(text, referenceDate, { ollamaUrl, ollamaModel });
         res.json(parsed);
       } catch (err: any) {
         const status = err?.status ?? 500;
@@ -2654,7 +2689,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const toUtc = new Date(now + 12 * 7 * 86400000).toISOString();
 
     let calEvents: import("./ics").CalEvent[] = [];
-    try { calEvents = busyOnly(await getCachedEventsForFeeds(allFeeds)); } catch {}
+    try { calEvents = busyOnly(withLiveAdhoc(await getCachedEventsForFeeds(allFeeds))); } catch {}
 
     const { emitPrivateIcs } = await import("./public-calendar");
     const ics = emitPrivateIcs(calEvents);

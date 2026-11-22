@@ -53,7 +53,7 @@ function useTravelTodayMap(enabled: boolean = true) {
 }
 
 type CalEventSource = "rules" | "external" | "adhoc";
-type AdhocCategory = "oliver_work" | "oliver_personal" | "family";
+type AdhocCategory = "oliver_work" | "oliver_personal" | "social";
 
 interface CalEvent {
   uid: string;
@@ -68,6 +68,10 @@ interface CalEvent {
   // Present only for adhoc events — enables edit/delete affordance in DayDrawer.
   adhocId?: number;
   adhocCategory?: AdhocCategory;
+  // Stage 39 — repeating events: the rule and the series' first occurrence.
+  adhocRrule?: string;
+  adhocSeriesStart?: string;
+  adhocSeriesEnd?: string;
 }
 
 // Source → CSS class map. Green = adhoc (user-added), Blue = rules (generated
@@ -491,11 +495,12 @@ export default function CalendarPlanner() {
             ? {
                 category: editingEvent.adhocCategory,
                 title: editingEvent.summary,
-                start_utc: editingEvent.start,
-                end_utc: editingEvent.end,
+                start_utc: editingEvent.adhocSeriesStart ?? editingEvent.start,
+                end_utc: editingEvent.adhocSeriesEnd ?? editingEvent.end,
                 all_day: !!editingEvent.allDay,
                 location: editingEvent.location ?? "",
                 notes: editingEvent.description ?? "",
+                rrule: editingEvent.adhocRrule ?? null,
               }
             : null
         }
@@ -744,11 +749,8 @@ function YearGroupedTable({
       // Route them by adhocCategory first, then fall back to columnFor.
       let col: ColKey | null = null;
       if (e.source === "adhoc") {
-        // Stage 25 (3 Sep 2026): family_notes column removed; drop family adhoc
-        // events from the year view entirely. Oliver work/personal still route
-        // to oliver_all.
-        if (e.adhocCategory === "family") col = null;
-        else col = "oliver_all"; // oliver_work | oliver_personal | undefined
+        // Stage 39: Work, Personal and Social all route to oliver_all.
+        col = "oliver_all";
       } else {
         col = columnFor(e.summary || "");
         // Fallback: any rules-sourced event that didn't match a keyword bucket
@@ -1040,7 +1042,10 @@ function DayDrawer({
 
   async function handleDeleteAdhoc(ev: CalEvent) {
     if (!ev.adhocId) return;
-    if (!window.confirm(`Delete "${ev.summary}"? This cannot be undone from the UI.`)) return;
+    const msg = ev.adhocRrule
+      ? `Delete every occurrence of the repeating event "${ev.summary}"? This cannot be undone from the UI.`
+      : `Delete "${ev.summary}"? This cannot be undone from the UI.`;
+    if (!window.confirm(msg)) return;
     setDeletingId(ev.adhocId);
     try {
       const r = await apiRequest("DELETE", `/api/events/${ev.adhocId}`);
