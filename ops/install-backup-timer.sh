@@ -7,7 +7,7 @@
 #   - anchor-warm-calendar           — twice daily 05:55 / 17:55 cache warm   (Stage 12b)
 #   - anchor-warm-morning            — daily 05:55 morning briefing warm     (Stage 12b)
 #   - anchor-warm-weekly-review      — weekly Sun 18:25 review warm          (Stage 12b)
-#   - anchor-verify-backup-receipt   — weekly Sat 06:30 backup health check  (Stage 12b)
+#   - anchor-verify-backup-receipt   — daily 08:30 backup health check + alert (Stage 12b, daily since Stage 40)
 #
 # Idempotent. Safe to re-run after editing any unit file or job script.
 #
@@ -16,7 +16,7 @@
 #
 # Prerequisites:
 #   - Repo present at /opt/anchor (symlink or real dir)
-#   - User `jod` exists and has rclone configured (rclone lsd onedrive: works)
+#   - User `jod` exists and has rclone configured (rclone lsd onedrive-aupfhs: works)
 #   - /opt/anchor/.secrets/anchor_sync_secret exists and is mode 600
 
 set -euo pipefail
@@ -44,6 +44,7 @@ JOB_SCRIPTS=(
   "ops/jobs/warm-morning.sh"
   "ops/jobs/warm-weekly-review.sh"
   "ops/jobs/verify-backup-receipt.sh"
+  "ops/jobs/lib-alert.sh"
 )
 
 log() { printf '[install-backup-timer] %s\n' "$*"; }
@@ -72,8 +73,9 @@ done
 [ -r "$SECRET_FILE" ] || fail "sync secret missing: $SECRET_FILE"
 
 # Confirm rclone remote configured for the jod user.
-if ! sudo -u jod rclone listremotes 2>/dev/null | grep -q "^onedrive:"; then
-  fail "rclone 'onedrive:' remote not configured for user jod — run rclone config first"
+BACKUP_REMOTE="${ANCHOR_RCLONE_REMOTE:-onedrive-aupfhs}"
+if ! sudo -u jod rclone listremotes 2>/dev/null | grep -q "^${BACKUP_REMOTE}:"; then
+  fail "rclone '${BACKUP_REMOTE}:' remote not configured for user jod — run rclone config first"
 fi
 
 # ---------------------------------------------------------------------------

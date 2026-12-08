@@ -8,7 +8,7 @@
 #   - Everything else: delete
 #
 # Files live at:
-#   onedrive:Backups/Anchor/YYYY/MM/anchor-data-YYYY-MM-DDTHHMMSSZ.db.zst
+#   onedrive-aupfhs:Backups/Anchor/YYYY/MM/anchor-data-YYYY-MM-DDTHHMMSSZ.db.zst
 #
 # Filenames are the source of truth for date. We never modify files — only
 # delete the ones that fall outside all three retention windows.
@@ -27,7 +27,7 @@ set -euo pipefail
 # Config
 # ---------------------------------------------------------------------------
 
-RCLONE_REMOTE="${ANCHOR_RCLONE_REMOTE:-onedrive}"
+RCLONE_REMOTE="${ANCHOR_RCLONE_REMOTE:-onedrive-aupfhs}"
 RCLONE_PATH="${ANCHOR_RCLONE_PATH:-Backups/Anchor}"
 DRY_RUN="${ANCHOR_PRUNE_DRY_RUN:-0}"
 

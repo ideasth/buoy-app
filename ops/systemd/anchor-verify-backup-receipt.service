@@ -1,5 +1,5 @@
 [Unit]
-Description=Anchor weekly backup-receipt verification
+Description=Anchor daily backup-receipt verification
 Documentation=https://github.com/ideasth/anchor-app/blob/main/ops/README.md
 After=network-online.target
 Wants=network-online.target

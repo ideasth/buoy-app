@@ -5,7 +5,7 @@
 #   1. Pull a fresh consistent snapshot from /api/admin/db/export
 #      (uses better-sqlite3 online backup API — safe with live writers)
 #   2. Compress with zstd (typically ~50% size reduction)
-#   3. Upload to onedrive:Backups/Anchor/YYYY/MM/anchor-data-YYYY-MM-DDTHHMMSSZ.db.zst
+#   3. Upload to onedrive-aupfhs:Backups/Anchor/YYYY/MM/anchor-data-YYYY-MM-DDTHHMMSSZ.db.zst
 #   4. POST a backup receipt to /api/admin/backup-receipt
 #   5. Delete the local temp files
 #
@@ -29,13 +29,23 @@ set -euo pipefail
 ANCHOR_HOST="${ANCHOR_HOST:-anchor.thinhalo.com}"
 ANCHOR_BASE="${ANCHOR_BASE:-https://${ANCHOR_HOST}}"
 SECRET_FILE="${ANCHOR_SECRET_FILE:-/opt/anchor/.secrets/anchor_sync_secret}"
-RCLONE_REMOTE="${ANCHOR_RCLONE_REMOTE:-onedrive}"
+# onedrive-aupfhs is the same AUPFHS drive as the old "onedrive" remote, and the
+# login the cloud-consolidation work keeps fresh (Stage 40).
+RCLONE_REMOTE="${ANCHOR_RCLONE_REMOTE:-onedrive-aupfhs}"
 RCLONE_PATH="${ANCHOR_RCLONE_PATH:-Backups/Anchor}"
 TMP_DIR="${ANCHOR_TMP_DIR:-/var/tmp/anchor-backup}"
 ZSTD_LEVEL="${ANCHOR_ZSTD_LEVEL:-9}"
 
 log() { printf '[%s] [backup-datadb] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
-fail() { local code="${1:-1}"; shift; log "FAIL: $*"; exit "$code"; }
+# Phone alert on failure (best-effort; see lib-alert.sh).
+# shellcheck source=lib-alert.sh
+. "$(dirname "$(readlink -f "$0")")/lib-alert.sh"
+fail() {
+  local code="${1:-1}"; shift
+  log "FAIL: $*"
+  send_alert "Buoy backup failed" "$* (exit $code). Check: journalctl -u anchor-backup-datadb -n 30" 4
+  exit "$code"
+}
 
 # ---------------------------------------------------------------------------
 # Sanity

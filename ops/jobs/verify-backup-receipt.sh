@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Weekly check that the Stage 11 backup loop is healthy.
-# Runs Saturdays 06:30 local — after the Friday-night 02:00 backup has run.
+# Daily check that the Stage 11 backup loop is healthy (was weekly until Stage 40).
+# Runs 08:30 local, after the 02:00 backup. Sends a phone alert (ntfy via Buoy)
+# whenever the check fails, so a broken backup is noticed within a day.
 # Migrated from Perplexity cron d08f13f1 on 2026-05-12 (Stage 12b).
 #
 # Behaviour:
@@ -26,12 +27,22 @@ ANCHOR_SECRET_FILE="${ANCHOR_SECRET_FILE:-/opt/anchor/.secrets/anchor_sync_secre
 STALE_AFTER_SECS="${ANCHOR_BACKUP_STALE_SECS:-$((36 * 3600))}"
 
 log() { printf '[%s] [%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$JOB_TAG" "$*"; }
+# Phone alert on failure (best-effort; see lib-alert.sh).
+# shellcheck source=lib-alert.sh
+. "$(dirname "$(readlink -f "$0")")/lib-alert.sh"
+alert_on_exit() {
+  local rc="${1:-$?}"
+  if [ "$rc" -ne 0 ]; then
+    send_alert "Buoy backup check failed" "No recent good backup (check exit $rc). Check: journalctl -u anchor-backup-datadb -n 30" 4
+  fi
+}
+trap alert_on_exit EXIT
 
 [ -r "$ANCHOR_SECRET_FILE" ] || { log "FAIL: secret missing"; exit 1; }
 SECRET=$(cat "$ANCHOR_SECRET_FILE")
 
 TMP=$(mktemp -t anchor-health.XXXXXX.json)
-trap 'rm -f "$TMP"' EXIT
+trap 'rc=$?; rm -f "$TMP"; alert_on_exit "$rc"' EXIT
 
 HTTP_CODE=$(curl -sS --max-time 30 \
   -H "X-Anchor-Sync-Secret: $SECRET" \

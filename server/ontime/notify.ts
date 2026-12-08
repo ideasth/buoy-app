@@ -70,3 +70,21 @@ export const sendNtfy: Sender = async (cfg, msg) => {
     return { ok: false, error: (e as Error).message };
   }
 };
+
+// Ops alerts posted by VPS jobs (e.g. backup failures). Validated here so the
+// endpoint stays thin and the rules are unit-testable.
+export function parseOpsAlert(
+  body: unknown,
+): { ok: true; msg: NtfyMessage } | { ok: false; error: string } {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const title = typeof b.title === "string" ? b.title.trim() : "";
+  const message = typeof b.message === "string" ? b.message.trim() : "";
+  if (!title) return { ok: false, error: "title required" };
+  if (!message) return { ok: false, error: "message required" };
+  const p = typeof b.priority === "number" ? Math.round(b.priority) : 4;
+  const priority = (Math.min(5, Math.max(1, p)) as NtfyMessage["priority"]);
+  return {
+    ok: true,
+    msg: { title: title.slice(0, 120), message: message.slice(0, 1000), priority, tags: ["warning"] },
+  };
+}

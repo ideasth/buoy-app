@@ -13,7 +13,7 @@ import type { Database as Db } from "better-sqlite3";
 import { OnTimeStore, TRIAGE_CATEGORIES } from "./store";
 import { OnTimeEngine, type EngineDeps } from "./engine";
 import { planCues, runningLateSmsUrl, type PlanEvent } from "./plan";
-import { ntfyConfigured, secretsDir, sendNtfy } from "./notify";
+import { ntfyConfigured, parseOpsAlert, secretsDir, sendNtfy } from "./notify";
 import { buildUnsubPlan } from "./unsubscribe";
 import { readGraphCreds, setMessageFlag, getMessageForUnsubscribe, getMessageCategories, patchMessage, moveMessage, findMessageByInternetId } from "./graph";
 import { linkUploadedEmails } from "./upload-links";
@@ -245,6 +245,19 @@ export function registerOnTimeRoutes(app: Express, deps: OnTimeRouteDeps): { sto
   };
   app.post("/api/ontime/ack/:token", ack);
   app.get("/api/ontime/ack/:token", ack);
+
+  // Ops alert from VPS jobs (backup failures, stale backups). Sync-secret or
+  // user cookie. Sends via the same ntfy topic as On Time; works even while
+  // the On Time master switch is off.
+  app.post("/api/ontime/ops-alert", express.json({ limit: "4kb" }), async (req, res) => {
+    if (!deps.guard(req, res)) return;
+    const parsed = parseOpsAlert(req.body);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    const cfg = store.getConfig();
+    if (!ntfyConfigured(cfg)) return res.status(400).json({ error: "ntfy server/topic not set" });
+    const r = await sendNtfy(cfg, { ...parsed.msg, click: `${cfg.publicBaseUrl}/#/admin` });
+    res.status(r.ok ? 200 : 502).json(r);
+  });
 
   app.post("/api/ontime/run-now", async (req, res) => {
     if (!deps.guard(req, res)) return;
