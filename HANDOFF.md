@@ -4,6 +4,26 @@
 
 Living document. Append new entries at the top. Each entry: date (AEST), thread summary, status, follow-ups.
 
+## 2026-12-09 (AEDT) — Stage 40: backups to onedrive-aupfhs, phone alerts on failure
+
+**Status: deployed to VPS 2026-12-09 ~22:40 AEDT, commit `4e07770`.**
+Smoke: anchor-backup-datadb BACKUP OK to onedrive-aupfhs at 22:42; ops-alert with secret and `{}`
+returns `{"error":"title required"} 400`; test alert received on Oliver's phone;
+anchor-verify-backup-receipt timer daily 08:30.
+
+- Cause: the old `onedrive` rclone remote token expired (`invalid_grant`). Nightly backups failed
+  27 Oct to 9 Dec with no alert (last BACKUP OK 26 Oct).
+- `backup-datadb.sh` and `prune-backups.sh` default `ANCHOR_RCLONE_REMOTE` to `onedrive-aupfhs`.
+- `ops/jobs/lib-alert.sh`: `send_alert title message [priority]` POSTs to `/api/ontime/ops-alert`
+  (X-Anchor-Sync-Secret), which forwards to ntfy. `parseOpsAlert` in notify.ts; tests in
+  `test/ops-alert.test.ts`.
+- verify-backup-receipt now daily 08:30 and alerts on a missing or stale backup.
+- Gotcha: `deploy.sh` does not install systemd units. After changes to `ops/systemd/` or
+  `ops/jobs/`, run `sudo /opt/anchor/ops/install-backup-timer.sh`, then start
+  anchor-backup-datadb and confirm BACKUP OK.
+
+Follow-ups: retire the old `onedrive` rclone remote (no longer used by Buoy).
+
 ## 2026-11-23 (AEDT) — Stage 39: Buoy event calendars (Work / Personal / Social), repeats, local parsing
 
 **Status: pushed to main, NOT yet deployed** (sandbox has no SSH; Oliver runs deploy.sh).
