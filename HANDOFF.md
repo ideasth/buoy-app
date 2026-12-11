@@ -6,7 +6,10 @@ Living document. Append new entries at the top. Each entry: date (AEST), thread 
 
 ## 2026-12-12 (AEDT) — Stage 41: read-only Thread log page
 
-**Status: pushed to main, NOT yet deployed** (sandbox has no SSH; Oliver runs deploy.sh).
+**Status: deployed to VPS 2026-12-12 10:20 AEDT, commit `81c1ebd`** (bundle md5 d10a7654).
+Smoke: GET /api/thread-log with secret -> `{"generated_at":null,...,"threads":[]}` 200;
+PUT `{}` with secret -> `{"error":"generated_at must be an ISO date"}` 400; PUT without secret -> 401.
+First snapshot upload and the automation's PUT step still pending (secret + approval).
 
 - New sidebar page `/thread-log` (`client/src/pages/ThreadLog.tsx`), after Relationships.
   Read-only list of Oliver's Perplexity threads, newest first, grouped by Melbourne day:
