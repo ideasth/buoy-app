@@ -88,6 +88,8 @@ export const ALLOWED_LANDING_ROUTES: readonly string[] = [
   // Stage 26a
   "/on-time",
   "/updates",
+  // Stage 41
+  "/thread-log",
 ] as const;
 
 export function isAllowedLandingRoute(value: unknown): value is string {

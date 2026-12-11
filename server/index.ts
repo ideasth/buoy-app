@@ -32,6 +32,8 @@ const jsonUpload = express.json({ limit: "36mb" });
 const jsonCapture = express.json({ limit: "20kb" });
 // Stage 33 — Elgin House ICS upload from the Xestro import.
 const jsonElgin = express.json({ limit: "3mb" });
+// Stage 41 — Thread log snapshot from the daily Perplexity Automation.
+const jsonThreadLog = express.json({ limit: "4mb" });
 app.use((req, res, next) =>
   req.path === "/api/ontime/email-upload"
     ? jsonUpload(req, res, next)
@@ -39,7 +41,9 @@ app.use((req, res, next) =>
       ? jsonCapture(req, res, next)
       : req.path === "/api/calendar/elgin-feed"
         ? jsonElgin(req, res, next)
-        : jsonDefault(req, res, next),
+        : req.path === "/api/thread-log"
+          ? jsonThreadLog(req, res, next)
+          : jsonDefault(req, res, next),
 );
 
 app.use(express.urlencoded({ extended: false }));

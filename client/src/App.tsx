@@ -45,6 +45,7 @@ const RelationshipsHub = lazy(() => import("@/pages/RelationshipsHub"));
 const RelationshipTransition = lazy(() => import("@/pages/RelationshipTransition"));
 const OnTime = lazy(() => import("@/pages/OnTime"));
 const Updates = lazy(() => import("@/pages/Updates"));
+const ThreadLog = lazy(() => import("@/pages/ThreadLog"));
 
 // Tiny fallback shown for the few hundred ms each lazy chunk takes to fetch.
 // Intentionally minimal — a centred spinner string is less jarring than a
@@ -135,6 +136,7 @@ function AppRouter() {
       <Route path="/calendar-planner" component={CalendarPlanner} />
       <Route path="/on-time" component={OnTime} />
       <Route path="/updates" component={Updates} />
+      <Route path="/thread-log" component={ThreadLog} />
       {/* Legacy redirects — keep deep links + bookmarks working */}
       <Route path="/calendar" component={CalendarPlanner} />
       <Route path="/planner" component={CalendarPlanner} />

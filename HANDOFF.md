@@ -4,6 +4,22 @@
 
 Living document. Append new entries at the top. Each entry: date (AEST), thread summary, status, follow-ups.
 
+## 2026-12-12 (AEDT) — Stage 41: read-only Thread log page
+
+**Status: pushed to main, NOT yet deployed** (sandbox has no SSH; Oliver runs deploy.sh).
+
+- New sidebar page `/thread-log` (`client/src/pages/ThreadLog.tsx`), after Relationships.
+  Read-only list of Oliver's Perplexity threads, newest first, grouped by Melbourne day:
+  time, thread link (new tab), project link, summary, latest prompt, next action.
+  Views: Next actions (default) / All; project filter; search.
+- `server/thread-log.ts`: GET `/api/thread-log` (session or sync secret, via global requireAuth);
+  PUT `/api/thread-log` sync secret only (403 otherwise). Body `{generated_at, coverage_start,
+  threads[]}`; replaces the whole snapshot, stored in `app_settings` key `thread_log_json`.
+  Only perplexity.ai links accepted; max 3000 threads; 4 MB body limit (set in `server/index.ts`).
+- Writer: Perplexity Automation ee36da8c "Daily thread log refresh" (05:00 Melbourne) builds
+  `ThreadLog/thread_log_state.json` in the Life Management project files and PUTs it here.
+- Tests: `test/stage41-thread-log.test.ts`.
+
 ## 2026-12-09 (AEDT) — Stage 40: backups to onedrive-aupfhs, phone alerts on failure
 
 **Status: deployed to VPS 2026-12-09 ~22:40 AEDT, commit `4e07770`.**

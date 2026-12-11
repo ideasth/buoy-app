@@ -26,6 +26,7 @@ import { registerCoachRoutes } from "./coach-routes";
 // Stage 19 (2026-05-16) — sibling LLM proxy. Mounted alongside Coach so it
 // can reuse the same LLMAdapter abstraction. Lives at /api/llm/*.
 import { registerLLMProxyRoutes } from "./llm-proxy-routes";
+import { registerThreadLogRoutes } from "./thread-log";
 // Stage 23 — Notes-timeline thread pointer: server-side page-title fetch.
 import { resolveNoteSource } from "./thread-title";
 import { computeCalmReviewAggregates } from "./calm-review";
@@ -2355,6 +2356,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   // /api/llm/health. Loopback-only; auth via X-Sibling-Id + X-Sibling-Auth.
   // No session middleware — these are system-to-system endpoints.
   registerLLMProxyRoutes(app);
+
+  // ---- Stage 41: read-only Thread log (written by the daily Perplexity Automation) ----
+  registerThreadLogRoutes(app, {
+    isSyncRequest: (req) => {
+      if (!SYNC_SECRET) return false;
+      const provided = readSyncSecretHeader(req);
+      return Boolean(provided) && provided === SYNC_SECRET;
+    },
+  });
 
   // -----------------------------------------------------------------------
   // Stage 17 — Calendar settings API (apex only, behind session auth)

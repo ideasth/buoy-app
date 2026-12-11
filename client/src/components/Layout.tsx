@@ -42,6 +42,7 @@ export const NAV: NavItem[] = [
   { divider: true },
   { href: "/issues", label: "Issues" },
   { href: "/relationships", label: "Relationships" },
+  { href: "/thread-log", label: "Thread log" },
   { divider: true },
   { href: "/admin", label: "Admin" },
 ];
