@@ -9,7 +9,9 @@ Living document. Append new entries at the top. Each entry: date (AEST), thread 
 **Status: deployed to VPS 2026-12-12 10:20 AEDT, commit `81c1ebd`** (bundle md5 d10a7654).
 Smoke: GET /api/thread-log with secret -> `{"generated_at":null,...,"threads":[]}` 200;
 PUT `{}` with secret -> `{"error":"generated_at must be an ISO date"}` 400; PUT without secret -> 401.
-First snapshot upload and the automation's PUT step still pending (secret + approval).
+First snapshot uploaded 2026-12-12 (110 threads, 50 open). Automation ee36da8c step 5b now PUTs daily
+after 05:00 Melbourne using the "Buoy sync secret" custom credential in the Life Management project vault
+(host buoy.thinhalo.com, header X-Buoy-Sync-Secret, Always allow).
 
 - New sidebar page `/thread-log` (`client/src/pages/ThreadLog.tsx`), after Relationships.
   Read-only list of Oliver's Perplexity threads, newest first, grouped by Melbourne day:
